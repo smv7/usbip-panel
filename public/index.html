@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>USB/IP Panel</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-row">
+      <h1>USB/IP Control Panel</h1>
+      <button id="btn-open-wizard" class="btn">Мастер настройки</button>
+    </div>
+    <div class="status-grid">
+      <div class="status-card" id="pve-status">
+        <span class="dot"></span>
+        <div>
+          <strong>Proxmox (usbip-ctl.sh)</strong>
+          <div class="meta" id="pve-meta">Проверка…</div>
+        </div>
+      </div>
+      <div class="status-card" id="win-status">
+        <span class="dot"></span>
+        <div>
+          <strong>Windows (client-sync.ps1)</strong>
+          <div class="meta" id="win-meta">Ожидание…</div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <section class="wizard" id="setup-wizard">
+    <div class="stepper">
+      <div class="step" id="step-pve">1. Сервер Proxmox</div>
+      <div class="step" id="step-win">2. Клиент Windows</div>
+      <div class="step" id="step-done">3. Управление USB</div>
+    </div>
+
+    <div class="wizard-panel" id="wizard-pve">
+      <h2>Шаг 1: Настройте хост Proxmox</h2>
+      <p class="meta">Интерфейс заблокирован, пока панель не получит первый успешный ответ от Proxmox по SSH.</p>
+      <div class="wizard-row">
+        <input id="pve-pubkey" type="text" placeholder="ssh-ed25519 AAAA... (если ключ не задан в PVE_PUBKEY)">
+        <button id="btn-copy-pve" class="btn primary">Скопировать команду Proxmox</button>
+        <a class="btn" href="api.php?action=download&file=setup-pve.sh">Скачать setup-pve.sh</a>
+      </div>
+      <code class="cmd-box" id="pve-cmd-preview"></code>
+      <p class="meta">
+        Проверка на Proxmox: <code>/usr/local/bin/usbip-ctl.sh snapshot</code>
+      </p>
+      <div class="wizard-actions">
+        <button id="btn-check-pve" class="btn accent">Проверить Proxmox</button>
+        <span id="wizard-pve-msg" class="msg"></span>
+      </div>
+    </div>
+
+    <div class="wizard-panel hidden" id="wizard-win">
+      <h2>Шаг 2: Установите агент на Windows</h2>
+      <p class="meta">Proxmox подключён. Теперь установите агент на целевой VM — панель разблокируется автоматически после первого пульса.</p>
+      <div class="wizard-row">
+        <button id="btn-copy-install" class="btn primary">Скопировать команду Windows</button>
+        <a class="btn" href="api.php?action=download&file=client-sync.ps1">Скачать client-sync.ps1</a>
+        <button id="btn-check-win" class="btn">Проверить статус</button>
+      </div>
+      <code class="cmd-box" id="win-cmd-preview"></code>
+    </div>
+  </section>
+
+  <div id="main-app" class="locked">
+    <section class="setup-bar" id="setup-bar">
+      <a class="btn" href="api.php?action=download&file=usbip-ctl.sh">Скачать usbip-ctl.sh</a>
+      <a class="btn" href="api.php?action=download&file=client-sync.ps1">Скачать client-sync.ps1</a>
+      <a class="btn" href="api.php?action=download&file=setup-pve.sh">Скачать setup-pve.sh</a>
+      <button id="btn-refresh" class="btn">Обновить snapshot</button>
+    </section>
+
+    <section class="profiles" id="profiles-bar"></section>
+
+    <main>
+      <div class="toolbar">
+        <button id="btn-save" class="btn">Сохранить изменения</button>
+        <button id="btn-apply" class="btn accent">Применить профиль</button>
+        <button id="btn-resync" class="btn">Сверить порты</button>
+        <span id="action-msg" class="msg"></span>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Подпись</th>
+            <th>Serial / VID:PID</th>
+            <th>Порт (busid)</th>
+            <th>Профиль</th>
+          </tr>
+        </thead>
+        <tbody id="tokens-body"></tbody>
+      </table>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

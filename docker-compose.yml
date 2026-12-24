@@ -1,0 +1,25 @@
+services:
+  usbip-panel:
+    image: dunglas/frankenphp:php8.5-alpine
+    container_name: usbip-panel
+    restart: unless-stopped
+    ports:
+      - "${PANEL_PORT:-8080}:80"
+    env_file:
+      - .env
+    environment:
+      - SERVER_NAME=:80
+      - SERVER_ROOT=/app/public
+      - SSH_KEY_PATH=/run/secrets/usbip_key
+      - SSH_KNOWN_HOSTS=/run/secrets/known_hosts
+      - PVE_SSH_USER=root
+    volumes:
+      - ./public:/app/public:ro
+      - ./scripts:/app/scripts:ro
+      - ./data:/app/data:z
+      - ${SSH_KEY_PATH:-./secrets/id_ed25519}:/run/secrets/usbip_key:ro
+      - ${SSH_KNOWN_HOSTS:-./secrets/known_hosts}:/run/secrets/known_hosts:ro
+    command: >
+      sh -c "mkdir -p /app/data && chmod 0777 /app/data;
+             command -v ssh >/dev/null || apk add --no-cache openssh-client;
+             exec frankenphp run --config /etc/frankenphp/Caddyfile"
