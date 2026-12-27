@@ -30,8 +30,7 @@ case "$cmd" in
     fi
     drv="/sys/bus/usb/drivers/usbip-host"
     modprobe usbip_host 2>/dev/null || true
-    # Restart usbipd cleanly; do NOT pkill (it may kill the ssh wrapper session).
-    systemctl restart usbipd 2>/dev/null || usbipd -D 2>/dev/null || true
+
     # Unbind busids currently bound but not in the target set.
     for b in "$drv"/*; do
       b="${b##*/}"
@@ -47,11 +46,16 @@ case "$cmd" in
         usbip unbind -b "$b" 2>/dev/null || true
       fi
     done
+
     # Bind target busids, skipping already-bound ones.
     for b in "$@"; do
       [ -e "$drv/$b" ] && continue
       usbip bind -b "$b"
     done
+
+    # Restart usbipd cleanly AFTER all bind/unbind operations are complete.
+    # This ensures usbipd correctly scans sysfs and exports all bound devices.
+    systemctl restart usbipd 2>/dev/null || usbipd -D 2>/dev/null || true
     ;;
 
   unbind)
@@ -66,7 +70,10 @@ case "$cmd" in
     esac
     [[ "$b" =~ ^[0-9]+-[0-9]+(\.[0-9]+)*$ ]] || { echo "Invalid busid: $b" >&2; exit 1; }
     usbip unbind -b "$b"
+    
+    systemctl restart usbipd 2>/dev/null || usbipd -D 2>/dev/null || true
     ;;
+
   *)
     echo "Usage: $0 {snapshot | apply <busid>... | unbind <busid>}" >&2
     exit 1
