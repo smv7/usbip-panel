@@ -181,18 +181,18 @@ if ($action === 'version') {
     $cacheFile = __DIR__ . '/../data/version.json';
     $cacheTTL = 3600;
     
-    $currentVersion = 'unknown';
-    $currentCommit = 'unknown';
-    $availableVersion = 'unknown';
-    $availableCommit = 'unknown';
-    $updateAvailable = false;
-    
     if (file_exists($cacheFile) && (time() - filemtime($cacheFile)) < $cacheTTL) {
         $cached = json_decode(file_get_contents($cacheFile), true);
         if ($cached) {
             send_json($cached);
         }
     }
+    
+    $currentVersion = 'Local';
+    $currentCommit = 'unknown';
+    $availableVersion = 'unknown';
+    $availableCommit = 'unknown';
+    $updateAvailable = false;
     
     $gitHeadFile = __DIR__ . '/../.git/HEAD';
     if (file_exists($gitHeadFile)) {
@@ -206,13 +206,6 @@ if ($action === 'version') {
         } else {
             $currentCommit = $head;
             $currentVersion = substr($currentCommit, 0, 7);
-        }
-    } else {
-        $anyFile = __DIR__ . '/api.php';
-        if (file_exists($anyFile)) {
-            $mtime = filemtime($anyFile);
-            $currentVersion = date('Y-m-d', $mtime);
-            $currentCommit = 'local';
         }
     }
     
@@ -237,10 +230,12 @@ if ($action === 'version') {
             
             if ($currentCommit !== 'unknown' && $availableCommit !== 'unknown') {
                 $updateAvailable = ($currentCommit !== $availableCommit);
-            } elseif ($currentVersion !== $availableVersion) {
-                $updateAvailable = true;
             }
         }
+    }
+    
+    if ($currentVersion === 'Local' && $availableVersion !== 'unknown') {
+        $currentVersion = $availableVersion;
     }
     
     $result = [
@@ -252,7 +247,6 @@ if ($action === 'version') {
     ];
     
     file_put_contents($cacheFile, json_encode($result));
-    
     send_json($result);
 }
 

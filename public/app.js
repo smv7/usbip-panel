@@ -391,12 +391,13 @@ fetch('api.php?action=version')
             
             if (data.update_available) {
                 text += ` → v${data.available_version}`;
-                title += `\nДоступна версия: v${data.available_version}\nCommit: ${data.available_commit}`;
+                title += `\nДоступна версия: v${data.available_version}`;
                 el.style.color = '#ff9800';
                 el.style.cursor = 'pointer';
                 el.onclick = () => window.open('https://github.com/smv7/usbip-panel/releases', '_blank');
             } else if (data.available_version !== 'unknown') {
-                title += `\nВерсия актуальна`;
+                title += '\nВерсия актуальна';
+                el.style.color = '#4caf50';
             }
             
             el.textContent = text;
