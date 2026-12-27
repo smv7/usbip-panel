@@ -380,3 +380,27 @@ $('btn-copy-pve').onclick = () => copyWithFeedback($('btn-copy-pve'), getPveCmd(
 syncCmdPreviews();
 loadSnapshot();
 setInterval(pollState, 3000);
+
+fetch('api.php?action=version')
+    .then(r => r.json())
+    .then(data => {
+        const el = document.getElementById('app-version');
+        if (el) {
+            let text = `v${data.current_version}`;
+            let title = `Commit: ${data.current_commit}`;
+            
+            if (data.update_available) {
+                text += ` → v${data.available_version}`;
+                title += `\nДоступна версия: v${data.available_version}\nCommit: ${data.available_commit}`;
+                el.style.color = '#ff9800';
+                el.style.cursor = 'pointer';
+                el.onclick = () => window.open('https://github.com/smv7/usbip-panel/releases', '_blank');
+            } else if (data.available_version !== 'unknown') {
+                title += `\nВерсия актуальна`;
+            }
+            
+            el.textContent = text;
+            el.title = title;
+        }
+    })
+    .catch(() => {});

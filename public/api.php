@@ -177,6 +177,85 @@ $requestResync = static function () use ($pveHost, $pveUser, $sshKey, $knownHost
 $action = $_GET['action'] ?? 'state';
 $pvePubKey = getenv('PVE_PUBKEY') ?: '';
 
+if ($action === 'version') {
+    $cacheFile = __DIR__ . '/../data/version.json';
+    $cacheTTL = 3600;
+    
+    $currentVersion = 'unknown';
+    $currentCommit = 'unknown';
+    $availableVersion = 'unknown';
+    $availableCommit = 'unknown';
+    $updateAvailable = false;
+    
+    if (file_exists($cacheFile) && (time() - filemtime($cacheFile)) < $cacheTTL) {
+        $cached = json_decode(file_get_contents($cacheFile), true);
+        if ($cached) {
+            send_json($cached);
+        }
+    }
+    
+    $gitHeadFile = __DIR__ . '/../.git/HEAD';
+    if (file_exists($gitHeadFile)) {
+        $head = trim(file_get_contents($gitHeadFile));
+        if (strpos($head, 'ref: refs/heads/') === 0) {
+            $refPath = __DIR__ . '/../.git/' . substr($head, 5);
+            if (file_exists($refPath)) {
+                $currentCommit = trim(file_get_contents($refPath));
+                $currentVersion = substr($currentCommit, 0, 7);
+            }
+        } else {
+            $currentCommit = $head;
+            $currentVersion = substr($currentCommit, 0, 7);
+        }
+    } else {
+        $anyFile = __DIR__ . '/api.php';
+        if (file_exists($anyFile)) {
+            $mtime = filemtime($anyFile);
+            $currentVersion = date('Y-m-d', $mtime);
+            $currentCommit = 'local';
+        }
+    }
+    
+    $context = stream_context_create([
+        'http' => [
+            'header' => "User-Agent: usbip-panel\r\n",
+            'timeout' => 3,
+        ],
+    ]);
+    
+    $response = @file_get_contents(
+        'https://api.github.com/repos/smv7/usbip-panel/releases/latest',
+        false,
+        $context
+    );
+    
+    if ($response !== false) {
+        $data = json_decode($response, true);
+        if (isset($data['tag_name'])) {
+            $availableVersion = ltrim($data['tag_name'], 'v');
+            $availableCommit = substr($data['target_commitish'] ?? 'unknown', 0, 7);
+            
+            if ($currentCommit !== 'unknown' && $availableCommit !== 'unknown') {
+                $updateAvailable = ($currentCommit !== $availableCommit);
+            } elseif ($currentVersion !== $availableVersion) {
+                $updateAvailable = true;
+            }
+        }
+    }
+    
+    $result = [
+        'current_version' => $currentVersion,
+        'current_commit' => $currentCommit,
+        'available_version' => $availableVersion,
+        'available_commit' => $availableCommit,
+        'update_available' => $updateAvailable,
+    ];
+    
+    file_put_contents($cacheFile, json_encode($result));
+    
+    send_json($result);
+}
+
 if ($action === 'setup-pve') {
     $tplPath = $scriptsDir . '/setup-pve.sh';
     if (!is_file($tplPath)) {
