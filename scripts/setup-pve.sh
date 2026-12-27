@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Installs the panel SSH key + usbip control scripts on the PVE host.
-# Executed directly as root (curl ... | bash); no sudo required.
-# EUID==0 is required by the guard below; the wrapper below avoids sudo when root.
-
 if [ "$(id -u)" -ne 0 ]; then
   echo "ERROR: must run as root (e.g. ssh root@<pve> 'curl -fsSL ... | bash')" >&2
   exit 1
@@ -18,7 +14,6 @@ if [ -z "$PUBKEY" ]; then
   exit 1
 fi
 
-# Backward compatibility: usbipctl keeps /var/lib/usbipctl/.ssh; root uses /root/.ssh.
 if [ "$PVE_USER" = "root" ]; then
   PVE_HOME="/root"
 else
@@ -47,12 +42,12 @@ case "$cmd" in
     done
     count=$(wc -w < /sys/bus/usb/drivers/usbip-host/match_busid 2>/dev/null || echo 0)
     echo "MATCH_COUNT:${count}"
-    # Bound devices are the busid-named entries in the driver dir.
     for b in /sys/bus/usb/drivers/usbip-host/[0-9]*; do
       [ -e "$b" ] || continue
       echo "BOUND:${b##*/}"
     done
     ;;
+
   apply)
     if [ "$#" -gt 16 ]; then
       echo "ERROR: kernel limit 16 slots exceeded ($#)" >&2
@@ -60,9 +55,7 @@ case "$cmd" in
     fi
     drv="/sys/bus/usb/drivers/usbip-host"
     modprobe usbip_host 2>/dev/null || true
-    # Restart usbipd cleanly; do NOT pkill (it may kill the ssh wrapper session).
-    systemctl restart usbipd 2>/dev/null || usbipd -D 2>/dev/null || true
-    # Unbind busids currently bound but not in the target set.
+
     for b in "$drv"/*; do
       b="${b##*/}"
       case "$b" in
@@ -77,12 +70,15 @@ case "$cmd" in
         usbip unbind -b "$b" 2>/dev/null || true
       fi
     done
-    # Bind target busids, skipping already-bound ones.
+
     for b in "$@"; do
       [ -e "$drv/$b" ] && continue
       usbip bind -b "$b"
     done
+
+    systemctl restart usbipd 2>/dev/null || usbipd -D 2>/dev/null || true
     ;;
+
   unbind)
     if [ "$#" -ne 1 ]; then
       echo "Usage: $0 unbind <busid>" >&2
@@ -95,7 +91,9 @@ case "$cmd" in
     esac
     [[ "$b" =~ ^[0-9]+-[0-9]+(\.[0-9]+)*$ ]] || { echo "Invalid busid: $b" >&2; exit 1; }
     usbip unbind -b "$b"
+    systemctl restart usbipd 2>/dev/null || usbipd -D 2>/dev/null || true
     ;;
+
   *)
     echo "Usage: $0 {snapshot | apply <busid>... | unbind <busid>}" >&2
     exit 1
@@ -103,7 +101,6 @@ case "$cmd" in
 esac
 CTL_EOF
 
-# Optional sudoers entry: only when sudo exists, visudo exists, and the user is not root.
 if [ "$PVE_USER" != "root" ] && command -v sudo >/dev/null 2>&1 && command -v visudo >/dev/null 2>&1 && [ -d /etc/sudoers.d ]; then
   cat <<SUDO_EOF > "/etc/sudoers.d/${PVE_USER}"
 ${PVE_USER} ALL=(root) NOPASSWD: /usr/local/bin/usbip-ctl.sh
@@ -119,7 +116,6 @@ export PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 orig="${SSH_ORIGINAL_COMMAND:-}"
 
 run_ctl() {
-  # Direct exec when already root (no sudo needed); sudo only as fallback.
   if [ "$(id -u)" -eq 0 ]; then
     exec /usr/local/bin/usbip-ctl.sh "$@"
   elif command -v sudo >/dev/null 2>&1; then
@@ -166,7 +162,7 @@ WRAP_EOF
 
 install -d -m 0700 "${PVE_HOME}/.ssh"
 touch "${PVE_HOME}/.ssh/authorized_keys"
-# Replace any previous panel key entry, keep other keys intact.
+
 grep -v -e 'usbip-ssh-wrapper.sh' -e "${PUBKEY}" "${PVE_HOME}/.ssh/authorized_keys" > "${PVE_HOME}/.ssh/authorized_keys.tmp" || true
 mv "${PVE_HOME}/.ssh/authorized_keys.tmp" "${PVE_HOME}/.ssh/authorized_keys"
 echo "command=\"/usr/local/bin/usbip-ssh-wrapper.sh\",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ${PUBKEY}" >> "${PVE_HOME}/.ssh/authorized_keys"
