@@ -20,6 +20,7 @@
 
 ## Engineering Rules & Gotchas
 - **Minimal, direct edits:** Keep changes scoped to the task; preserve existing `body.night` styling and avoid adding unrequested dependencies or abstractions.
+- **usbip-ctl.sh execution order:** In the `apply` and `unbind` blocks, `systemctl restart usbipd` MUST be executed strictly AFTER all `usbip unbind` and `usbip bind` operations complete. The daemon reads exported device state from sysfs only on startup. Restarting it before binding leaves devices invisible to Windows clients after a host reboot.
 - **SSH public key validation:** In `public/api.php`, `action=setup-pve` must match whitespace after the key type (`\s+`), not `-`, and support OpenSSH key formats (`ssh-ed25519`, `ssh-rsa`, `ecdsa-sha2-*`, `sk-*`) with optional comments.
 - **Template placeholders:** Never leave `__PUBKEY__` inside guard checks in `scripts/setup-pve.sh` so `str_replace` cannot accidentally turn the empty-key check into a false positive.
 - **No `sudo` assumption on Proxmox:** Base PVE shells may lack `sudo`. Verify `sudo` availability before relying on `sudo -n` inside `usbip-ssh-wrapper.sh`, and run Proxmox setup commands as `root`.
