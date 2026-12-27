@@ -381,6 +381,35 @@ syncCmdPreviews();
 loadSnapshot();
 setInterval(pollState, 3000);
 
+document.getElementById('btn-update-pve')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btn-update-pve');
+    btn.disabled = true;
+    btn.textContent = 'Обновление...';
+
+    try {
+        const res = await fetch('api.php?action=update-pve');
+        const data = await res.json();
+
+        if (data.success) {
+            btn.textContent = '✓ Обновлено';
+            btn.style.color = '#4caf50';
+        } else {
+            btn.textContent = '✗ Ошибка';
+            btn.style.color = '#f44336';
+            console.error(data.output);
+        }
+    } catch (e) {
+        btn.textContent = '✗ Ошибка';
+        btn.style.color = '#f44336';
+    }
+
+    setTimeout(() => {
+        btn.disabled = false;
+        btn.textContent = 'Обновить Proxmox';
+        btn.style.color = '';
+    }, 3000);
+});
+
 fetch('api.php?action=version')
     .then(r => r.json())
     .then(data => {
@@ -388,7 +417,7 @@ fetch('api.php?action=version')
         if (el) {
             let text = `v${data.current_version}`;
             let title = `Commit: ${data.current_commit}`;
-            
+
             if (data.update_available) {
                 text += ` → v${data.available_version}`;
                 title += `\nДоступна версия: v${data.available_version}`;
@@ -399,7 +428,7 @@ fetch('api.php?action=version')
                 title += '\nВерсия актуальна';
                 el.style.color = '#4caf50';
             }
-            
+
             el.textContent = text;
             el.title = title;
         }

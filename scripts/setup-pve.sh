@@ -153,6 +153,13 @@ case "$orig" in
     done
     run_ctl unbind "$@"
     ;;
+  setup)
+    if [ "$(id -u)" -ne 0 ]; then
+      echo "setup requires root" >&2
+      exit 1
+    fi
+    exec bash -s
+    ;;
   *)
     echo "Forbidden command" >&2
     exit 1

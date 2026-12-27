@@ -5,7 +5,13 @@ param(
     [int]$PollSeconds = 3
 )
 
-# Keep this file ASCII-only: Windows PowerShell 5.1 reads BOM-less scripts as ANSI.
+if ($PSVersionTable.PSVersion.Major -lt 7) {
+    Write-Host "PowerShell 7+ is required. Current version: $($PSVersionTable.PSVersion)" -ForegroundColor Red
+    Write-Host "Install: winget install Microsoft.PowerShell" -ForegroundColor Yellow
+    Start-Sleep -Seconds 10
+    exit 1
+}
+
 $ErrorActionPreference = "Stop"
 
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
@@ -15,7 +21,10 @@ $DataDir     = "C:\ProgramData\usbip-agent"
 $GenFile     = Join-Path $DataDir "last-gen.txt"
 $LabelsCache = Join-Path $DataDir "labels-cache.json"
 $LoopErrFile = Join-Path $DataDir "last-error.txt"
+$EtagFile    = Join-Path $DataDir "script-etag.txt"
+$LastUpdateFile = Join-Path $DataDir "last-update.txt"
 $LabelScanSeconds = 60
+$UpdateCheckInterval = 100
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 
 if (-not $UsbIpHost) {
@@ -23,6 +32,11 @@ if (-not $UsbIpHost) {
 }
 
 $headers = @{ "X-Client-Token" = $ClientToken }
+
+$script:localEtag = ''
+if (Test-Path -LiteralPath $EtagFile) {
+    $script:localEtag = (Get-Content -LiteralPath $EtagFile -Raw).Trim()
+}
 
 function Resolve-UsbIp {
     $candidates = @(
@@ -38,7 +52,6 @@ function Resolve-UsbIp {
 }
 
 function Invoke-UsbIp([string]$Exe, [string[]]$Arguments) {
-    # Local override: with "Stop", PS 5.1 turns any native stderr line into an exception.
     $ErrorActionPreference = "Continue"
     $lines = @(& $Exe @Arguments 2>&1 | ForEach-Object { "$_" })
     return @{ Code = $LASTEXITCODE; Lines = $lines; Text = ($lines -join ' ').Trim() }
@@ -51,6 +64,63 @@ function Send-Heartbeat {
 function Send-Ack($Body) {
     $bytes = [System.Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Depth 3))
     Invoke-RestMethod -Method Post -Uri "$ServerUrl/api.php?action=client-ack" -Headers $headers -ContentType "application/json; charset=utf-8" -Body $bytes -TimeoutSec 5 | Out-Null
+}
+
+function Test-ScriptUpdate {
+    if (Test-Path -LiteralPath $LastUpdateFile) {
+        try {
+            $lastUpdate = [DateTime]::Parse((Get-Content -LiteralPath $LastUpdateFile -Raw).Trim())
+            if ((Get-Date) - $lastUpdate -lt (New-TimeSpan -Minutes 5)) {
+                return $false
+            }
+        } catch {}
+    }
+
+    $newFile = "$ScriptPath.new"
+    $batFile = "$DataDir\update-restart.bat"
+
+    try {
+        $reqHeaders = @{}
+        if ($script:localEtag) {
+            $reqHeaders['If-None-Match'] = $script:localEtag
+        }
+
+        $response = Invoke-WebRequest -Uri "$ServerUrl/api.php?action=download&file=client-sync.ps1" -Headers $reqHeaders -UseBasicParsing -TimeoutSec 5 -SkipHttpErrorCheck
+
+        if ($response.StatusCode -eq 304) {
+            return $false
+        }
+
+        if ($response.StatusCode -ne 200) {
+            return $false
+        }
+
+        $newEtag = $response.Headers['ETag']
+        if (-not $newEtag -or $newEtag -eq $script:localEtag) {
+            return $false
+        }
+
+        [System.IO.File]::WriteAllText($newFile, $response.Content, [System.Text.Encoding]::UTF8)
+    } catch {
+        return $false
+    }
+
+    $batContent = @"
+@echo off
+timeout /t 2 /nobreak >nul
+copy /y "$newFile" "$ScriptPath"
+echo $newEtag> "$EtagFile"
+schtasks /run /tn "UsbipAgent"
+del "%~f0"
+"@
+    [System.IO.File]::WriteAllText($batFile, $batContent, [System.Text.Encoding]::ASCII)
+
+    Set-Content -LiteralPath $LastUpdateFile -Value (Get-Date).ToString('o') -NoNewline
+
+    Start-Process -FilePath "cmd.exe" -ArgumentList "/c `"$batFile`"" -WindowStyle Hidden
+    Stop-ScheduledTask -TaskName UsbipAgent -ErrorAction SilentlyContinue
+
+    return $true
 }
 
 function Sync-Devices([string]$Exe) {
@@ -79,7 +149,6 @@ function Sync-Devices([string]$Exe) {
             $res = Invoke-UsbIp $Exe @('attach', '-r', $UsbIpHost, '-b', $b)
             if ($res.Code -eq 0) { $attached++ } else { $errors += "attach ${b}: $($res.Text)" }
             Start-Sleep -Milliseconds 500
-            # The panel treats 15 s of silence as offline; a long sync must keep beating.
             if ($beat.Elapsed.TotalSeconds -ge 5) {
                 try { Send-Heartbeat | Out-Null } catch {}
                 $beat.Restart()
@@ -94,13 +163,10 @@ function Sync-Devices([string]$Exe) {
         $message = $errors -join '; '
         if ($message.Length -gt 500) { $message = $message.Substring(0, 500) }
     }
-    $allFailed = [bool]($busIds.Count -gt 0 -and $attached -eq 0 -and $message)
+    $allFailed = bool
     return @{ attached = $attached; error = $message; allFailed = $allFailed }
 }
 
-# Detaches only on an explicit resync, and only ports whose busid Proxmox no longer binds.
-# Do not use "usbip list -r" here: usbipd omits devices that are currently attached.
-# Never attaches and never touches last-gen.txt.
 function Sync-Ports([string]$Exe, $State) {
     $port = Invoke-UsbIp $Exe @('port')
     $errors = @()
@@ -136,11 +202,9 @@ function Sync-Ports([string]$Exe, $State) {
     }
     if ($errors.Count -gt 0) { $body.error = $errors -join '; ' }
     if ($State.resync_requested) { $body.resync_ack = [long]$State.resync.seq }
-    # A failed POST needs no retry state: the next tick sees the same request again.
     Send-Ack $body
 }
 
-# Returns @{ "vid:pid:serial" = "USB product name" } for devices imported via usbip only.
 function Get-DiscoveredLabels([string]$Exe) {
     $imported = @{}
     foreach ($line in (Invoke-UsbIp $Exe @('port')).Lines) {
@@ -153,8 +217,7 @@ function Get-DiscoveredLabels([string]$Exe) {
     if ($imported.Count -eq 0) { return $labels }
 
     foreach ($dev in (Get-PnpDevice -PresentOnly -InstanceId 'USB\VID_*' -ErrorAction SilentlyContinue)) {
-        # A serial containing '&' is generated by Windows, not reported by the device.
-        if ($dev.InstanceId -notmatch '^USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})\\([^&\\]+)$') { continue }
+        if ($dev.InstanceId -notmatch '^USBVID_([0-9A-F]{4})&PID_([0-9A-F]{4})([^&]+)$') { continue }
         $vidPid = "$($Matches[1]):$($Matches[2])".ToLowerInvariant()
         $serial = $Matches[3]
         if (-not $imported.ContainsKey($vidPid)) { continue }
@@ -179,9 +242,7 @@ function Get-LabelsHash($Labels) {
     }
 }
 
-# client-ack overwrites all client fields, so echo the server's current values back.
 function Send-LabelsIfChanged([string]$Exe, $Client) {
-    # client-ack always overwrites last_error: defer labels so a live error is not wiped.
     if ($Client.last_error) { return }
     $labels = Get-DiscoveredLabels $Exe
     if ($labels.Count -eq 0) { return }
@@ -203,14 +264,24 @@ function Send-LabelsIfChanged([string]$Exe, $Client) {
         ConvertTo-Json | Set-Content -LiteralPath $LabelsCache -Encoding ASCII
 }
 
-$pending = $null          # ack not yet accepted by the panel
-$reportedMissingGen = 0   # generation already reported as "usbip.exe not found"
-$failedGen = 0            # every attach failed; do not repeat until a new generation or restart
+$pending = $null
+$reportedMissingGen = 0
+$failedGen = 0
 $nextLabelScan = Get-Date
+$updateCheckCounter = 0
 
 while ($true) {
     try {
         $state = Send-Heartbeat
+
+        $updateCheckCounter++
+        if ($updateCheckCounter -ge $UpdateCheckInterval) {
+            $updateCheckCounter = 0
+            if (Test-ScriptUpdate) {
+                return
+            }
+        }
+
         $remoteGen = [int]$state.generation
         $localGen = 0
         if (Test-Path $GenFile) { $localGen = [int]"$(Get-Content $GenFile -Raw)".Trim() }
@@ -225,7 +296,6 @@ while ($true) {
                     body   = @{ generation = $remoteGen; attached_count = $result.attached; error = $result.error }
                 }
             } elseif ($reportedMissingGen -ne $remoteGen) {
-                # Not committed: the sync runs as soon as usbip.exe appears.
                 $checked = 'C:\Program Files\USBip\usbip.exe; C:\Program Files (x86)\USBip\usbip.exe; PATH'
                 $pending = @{
                     commit = $false
@@ -235,11 +305,9 @@ while ($true) {
         }
 
         if ($pending) {
-            # A failed POST is retried alone, without detaching and attaching again.
             Send-Ack $pending.body
             if ($pending.commit) {
                 Set-Content -Path $GenFile -Value $pending.body.generation -NoNewline
-                # Give Windows time to enumerate the attached devices.
                 $nextLabelScan = (Get-Date).AddSeconds(5)
             } elseif ($pending.failed) {
                 $failedGen = $pending.body.generation
@@ -258,7 +326,6 @@ while ($true) {
             }
         }
     } catch {
-        # Keep looping; record why, because an unreachable panel cannot show it.
         try { Set-Content -LiteralPath $LoopErrFile -Value "$(Get-Date -Format o) $($_.Exception.Message)" -Encoding UTF8 } catch {}
     }
 

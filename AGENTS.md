@@ -26,6 +26,10 @@
 - **No `sudo` assumption on Proxmox:** Base PVE shells may lack `sudo`. Verify `sudo` availability before relying on `sudo -n` inside `usbip-ssh-wrapper.sh`, and run Proxmox setup commands as `root`.
 - **HTTP clipboard fallback:** `navigator.clipboard.writeText()` is blocked on non-HTTPS origins like `http://192.168.0.251:8081`. Always keep the `textarea` + `document.execCommand('copy')` fallback and manual-selection hint in `public/app.js`.
 - **Env hygiene:** Strip `\r` and outer quotes when updating `PVE_PUBKEY`, and recreate the container (`docker compose up -d --force-recreate`) after env changes.
+- **Proxmox SSH User**: All SSH operations (`snapshot`, `apply`, `unbind`, `update-pve`) must use `$pveSshUser` (configured via `PVE_SSH_USER=root` in `.env`), not `$pveUser`. The `usbip-ssh-wrapper.sh` requires root execution, and sudo is unavailable for the unprivileged user.
+- **Secrets Directory Mounting**: `docker-compose.yml` must mount the entire `./secrets` directory to `/app/secrets:ro`. Mounting individual files to `/run/secrets/` is forbidden, as `api.php` needs access to both `id_ed25519` and `id_ed25519.pub` for the `update-pve` action.
+- **Proxmox Update Mechanism**: The `update-pve` API action executes `setup-pve.sh` by passing it via SSH stdin using the `setup` command. This command must be explicitly allowed in `usbip-ssh-wrapper.sh` on the Proxmox host.
+- **No Inline Comments**: Do not add inline comments to PHP, JS, or YAML files. Keep the codebase clean and minimal.
 
 ## Verification Commands
 - Check PHP env injection:
